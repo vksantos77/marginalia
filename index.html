@@ -262,6 +262,32 @@ textarea{resize:vertical;min-height:90px;font-family:var(--f-read);line-height:1
 .reader.pdf-dark .r-pdf canvas{filter:invert(.88) hue-rotate(180deg)}
 .r-theme{display:inline-grid;place-items:center}
 .r-theme[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.r-page{position:relative;flex:none}
+.r-page canvas{display:block}
+.r-hl{position:absolute;inset:0;pointer-events:none}
+.r-hl i{position:absolute;background:var(--hl);opacity:.4;mix-blend-mode:multiply;border-radius:2px}
+.reader.pdf-dark .r-hl i{mix-blend-mode:normal;opacity:.32}
+/* Invisible text over the PDF page, placed by pdf.js, so the page text can be selected. */
+.textLayer{position:absolute;inset:0;overflow:hidden;line-height:1;text-align:initial;-webkit-text-size-adjust:none;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0}
+.textLayer :is(span,br){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0% 0%}
+.textLayer span.markedContent{top:0;height:0}
+.textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:-1;cursor:default;user-select:none}
+.textLayer ::selection{background:color-mix(in srgb,var(--accent) 35%,transparent)}
+mark.hl{background:color-mix(in srgb,var(--hl) 45%,transparent);color:inherit;border-radius:2px;cursor:pointer}
+mark.hl.has-note{text-decoration:underline dotted var(--hl) 2px;text-underline-offset:3px}
+mark.hl.flash{outline:2px solid var(--hl);outline-offset:2px}
+.hl-bar{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(64px + env(safe-area-inset-bottom,0px));display:flex;gap:6px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:6px;box-shadow:var(--shadow);z-index:3}
+.hl-dot{width:32px;height:32px;border-radius:50%;border:2px solid var(--surface);outline:1px solid var(--line);background:var(--hl);padding:0;cursor:pointer;flex:none}
+.hl-dot[aria-pressed="true"]{outline:2px solid var(--fg)}
+.hl-panel{position:absolute;left:0;right:0;margin:0 auto;max-width:640px;max-height:70%;overflow:auto;background:var(--surface);border:1px solid var(--line);border-top:0;border-radius:0 0 14px 14px;box-shadow:var(--shadow);padding:14px 16px 16px;z-index:4;display:flex;flex-direction:column;gap:10px}
+.hl-panel blockquote{margin:0;padding-left:12px;border-left:4px solid var(--hl);font-family:var(--f-read);font-size:15.5px;line-height:1.5;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.hl-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hl-panel textarea{min-height:76px}
+.marks{display:flex;flex-direction:column;gap:14px;margin-top:12px}
+.mark-item{border-left:4px solid var(--hl);padding:2px 0 2px 12px;min-width:0}
+.mark-item q{quotes:none;font-family:var(--f-read);font-size:15.5px;line-height:1.55;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.mark-item p{margin:6px 0 0;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.mark-item .meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px}
 .r-bottom{display:flex;align-items:center;gap:10px;padding:8px max(12px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px));border-top:1px solid var(--line);background:var(--surface)}
 .r-bottom input[type=range]{flex:1;min-width:0;accent-color:var(--accent)}
 
@@ -411,6 +437,23 @@ const strOf = (v, max) => typeof v === "string" ? v.slice(0, max) : typeof v ===
 const numOf = (v, lo, hi) => { const n = Number(v); return v === "" || v == null || !Number.isFinite(n) ? "" : Math.min(hi, Math.max(lo, n)); };
 const intOf = (v, lo, hi) => { const n = numOf(v, lo, hi); return n === "" ? "" : Math.round(n); };
 const dateOf = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) && !isNaN(new Date(v).getTime()) ? v : "";
+const HL = {amarelo: ["#F2C94C", "Amarelo"], verde: ["#6FCF97", "Verde"], azul: ["#56A8F5", "Azul"], rosa: ["#F28DB2", "Rosa"]};
+// An EPUB mark is a character range in one chapter's text; a PDF mark is a page and boxes in fractions of the page size.
+function cleanMark(m) {
+  if (!m || typeof m !== "object") return null;
+  const c = {id: typeof m.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(m.id) ? m.id : uid(), color: HL[m.color] && typeof m.color === "string" ? m.color : "amarelo",
+    text: strOf(m.text, 2000), note: strOf(m.note, 5000), at: dateOf(m.at) || now(), pct: numOf(m.pct, 0, 100) || 0};
+  if (m.page != null) {
+    c.page = intOf(m.page, 1, 100000);
+    c.rects = (Array.isArray(m.rects) ? m.rects : []).filter(r => Array.isArray(r) && r.length === 4)
+      .map(r => r.map(v => Math.round((numOf(v, 0, 1) || 0) * 10000) / 10000)).filter(r => r[2] > 0 && r[3] > 0).slice(0, 80);
+    if (c.page === "" || !c.rects.length) return null;
+  } else {
+    c.ch = intOf(m.ch, 0, 100000); c.start = intOf(m.start, 0, 1e8); c.end = intOf(m.end, 0, 1e8);
+    if (c.ch === "" || c.start === "" || c.end === "" || c.end <= c.start) return null;
+  }
+  return c;
+}
 function cleanBook(raw) {
   const r = raw && typeof raw === "object" ? raw : {};
   const pages = intOf(r.pages, 1, 100000);
@@ -429,6 +472,8 @@ function cleanBook(raw) {
   };
   if (typeof r.color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(r.color)) b.color = r.color;
   if (r.example === true) b.example = true;
+  const marks = (Array.isArray(r.marks) ? r.marks : []).map(cleanMark).filter(Boolean).slice(0, 3000);
+  if (marks.length) b.marks = marks;
   if (r.readPos && typeof r.readPos === "object") {
     const pos = {};
     for (const k of ["page", "ch", "frac", "pct"]) { const n = numOf(r.readPos[k], 0, 1000000); if (n !== "") pos[k] = n; }
@@ -853,7 +898,7 @@ function detailHtml(b, owner) {
       ${facts.length ? `<div class="facts">${facts.map(f => `<span>${esc(f)}</span>`).join("")}</div>` : ""}
       ${b.synopsis ? `<p class="syn">${esc(b.synopsis)}</p>` : ""}
 
-      ${mine ? progressBlock(b) + readHereBlock(b) : ""}
+      ${mine ? progressBlock(b) + readHereBlock(b) + marksBlock(b) : ""}
 
       ${(b.rating || b.review || b.liked || dates.length) ? `<div class="my-take">
         <div class="label">${mine ? "Sua avaliação" : `Avaliação de ${esc(nameOf(owner))}`}</div>
@@ -912,9 +957,21 @@ function progressBlock(b) {
 function readHereBlock(b) {
   const has = S.files.has(b.id);
   return `<div class="my-take"><div class="label">Ler no app</div>
-    ${has ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px"><button class="btn primary" type="button" data-act="read">${b.progressPct ? `Continuar lendo · ${Math.round(b.progressPct)}%` : "Abrir leitor"}</button><button class="btn ghost sm" type="button" data-act="rm-file">Remover arquivo deste aparelho</button></div>`
+    ${has ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px"><button class="btn primary" type="button" data-act="read">${b.progressPct ? `Continuar lendo · ${Math.round(b.progressPct)}%` : "Abrir leitor"}</button><button class="btn ghost sm" type="button" data-act="rm-file">Remover arquivo deste aparelho</button></div>
+      ${(b.marks || []).length ? "" : `<p class="note" style="margin:10px 0 0">No leitor, selecione um trecho para marcar com cor e escrever uma anotação.</p>`}`
       : `<p class="note" style="margin:6px 0 10px">Tem o EPUB ou PDF? Adicione para ler aqui dentro. O arquivo fica só neste aparelho; progresso e ritmo sincronizam.</p><label class="btn sm" for="fileIn">Adicionar EPUB ou PDF</label><input id="fileIn" type="file" accept=".epub,.pdf,application/epub+zip,application/pdf" hidden>`}
   </div>`;
+}
+
+const markWhere = m => m.page ? `pág. ${m.page}` : `${m.pct < 10 ? m.pct.toFixed(1).replace(".", ",") : Math.round(m.pct)}% do livro`;
+function marksBlock(b) {
+  const list = (b.marks || []).slice().sort((x, y) => x.pct - y.pct || (x.start || 0) - (y.start || 0));
+  if (!list.length) return "";
+  const has = S.files.has(b.id);
+  return `<div class="my-take"><div class="label">Marcações e anotações · ${list.length}</div><div class="marks">${list.map(m => `<div class="mark-item" style="--hl:${HL[m.color][0]}">
+    <q>${esc(m.text)}</q>${m.note ? `<p>${esc(m.note)}</p>` : ""}
+    <div class="meta"><span class="note">${markWhere(m)}</span>${has ? `<button class="btn ghost sm" type="button" data-act="goto-mark" data-mark="${esc(m.id)}">Abrir no livro</button>` : ""}</div>
+  </div>`).join("")}</div></div>`;
 }
 
 function settingsHtml() {
@@ -1179,7 +1236,7 @@ let pdfDark = matchMedia("(prefers-color-scheme: dark)").matches;
 try { const v = localStorage.getItem("marginalia.pdfdark"); if (v) pdfDark = v === "1"; } catch (_) {}
 try { rSize = Number(localStorage.getItem("marginalia.rsize")) || 19; } catch (_) {}
 
-async function openReader(b) {
+async function openReader(b, jump) {
   let f = null;
   try { f = await IDB.get(b.id); } catch (_) {}
   if (!f) { toast("O arquivo não está neste aparelho"); S.files.delete(b.id); renderLayer(); return; }
@@ -1197,13 +1254,20 @@ async function openReader(b) {
       <button class="btn sm" type="button" data-r="bigger" aria-label="Aumentar texto">A+</button>
     </div>
     <div class="r-body" id="rBody"><p class="note" style="padding:24px">Abrindo o livro…</p></div>
-    <div class="r-bottom"><button class="btn sm" type="button" data-r="prev">‹ Anterior</button><input type="range" id="rRange" min="0" max="1000" value="0" aria-label="Posição no livro"><span class="r-stat" id="rLeft"></span><button class="btn sm" type="button" data-r="next">Próximo ›</button></div>`;
+    <div class="r-bottom"><button class="btn sm" type="button" data-r="prev">‹ Anterior</button><input type="range" id="rRange" min="0" max="1000" value="0" aria-label="Posição no livro"><span class="r-stat" id="rLeft"></span><button class="btn sm" type="button" data-r="next">Próximo ›</button></div>
+    <div class="hl-bar" id="hlBar" hidden>${Object.entries(HL).map(([k, [c, n]]) => `<button class="hl-dot" type="button" data-r="hl-new" data-color="${k}" style="--hl:${c}" aria-label="Marcar em ${n.toLowerCase()}" title="${n}"></button>`).join("")}<button class="btn sm" type="button" data-r="hl-note">Anotar</button></div>
+    <div class="hl-panel" id="hlPanel" role="dialog" aria-label="Marcação" hidden></div>`;
   document.body.append(root);
   const p0 = progressOf(b) >= 100 && b.status === "lido" ? (Number(b.progressPct) || 0) : progressOf(b);
   R = {book: b, id: b.id, type: f.type, root, body: root.querySelector("#rBody"), active: 0, tick: Date.now(), act: Date.now(),
-       pct: p0, credit: 0, budget: 0, budgetAt: 0, anchor: null, ch: 0, frac: 0, page: 1, n: 0, zoom: 1, urls: [], dirty: false, savedAt: Date.now()};
+       pct: p0, credit: 0, budget: 0, budgetAt: 0, anchor: null, ch: 0, frac: 0, page: 1, n: 0, zoom: 1, urls: [], dirty: false, savedAt: Date.now(),
+       jump: jump || null, floor: jump ? p0 : null, sel: null, markOpen: null};
   syncLock();
   R.body.addEventListener("scroll", onReaderScroll, {passive: true});
+  // Keeps a desktop selection alive while a color is clicked; on phones the selection is kept in R.sel instead.
+  root.querySelector("#hlBar").addEventListener("mousedown", e => e.preventDefault());
+  R.body.addEventListener("pointerdown", hideHlBar);
+  R.body.addEventListener("click", onReaderClick);
   ["pointerdown", "wheel", "touchstart"].forEach(ev => root.addEventListener(ev, () => { if (R) R.act = Date.now(); }, {passive: true}));
   try { if (f.type === "pdf") await openPdf(f.blob); else await openEpub(f.blob); }
   catch (err) {
@@ -1224,28 +1288,42 @@ async function openPdf(blob) {
   if (!R) return;
   R.pdf = doc; R.n = doc.numPages;
   const target = resumeTarget();
-  const start = target != null ? Math.floor(target / 100 * R.n + .001) + 1 : (R.book.readPos && R.book.readPos.page) || 1;
+  const start = R.jump && R.jump.page ? R.jump.page : target != null ? Math.floor(target / 100 * R.n + .001) + 1 : (R.book.readPos && R.book.readPos.page) || 1;
   R.page = Math.min(R.n, Math.max(1, start));
-  R.body.innerHTML = `<div class="r-pdf"><canvas id="rCanvas"></canvas></div>`;
+  R.body.innerHTML = `<div class="r-pdf"><div class="r-page" id="rPage"><canvas id="rCanvas"></canvas><div class="r-hl" id="rHl"></div><div class="textLayer" id="rTextLayer"></div></div></div>`;
   await drawPdf();
 }
 async function drawPdf() {
   if (!R || !R.pdf) return;
-  const r = R;
-  const page = await r.pdf.getPage(r.page);
+  const r = R, num = r.page;
+  hideHlBar();
+  const page = await r.pdf.getPage(num);
   const base = page.getViewport({scale: 1});
   const cssW = Math.max(200, Math.min(r.body.clientWidth - 32, 900)) * r.zoom;
+  const scale = cssW / base.width;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const vp = page.getViewport({scale: cssW / base.width * dpr});
-  const c = r.body.querySelector("#rCanvas"); if (!c) return;
+  const vp = page.getViewport({scale: scale * dpr});
+  const c = r.body.querySelector("#rCanvas"), wrap = r.body.querySelector("#rPage"), tl = r.body.querySelector("#rTextLayer");
+  if (!c || !wrap || !tl) return;
   if (r.task) { try { r.task.cancel(); } catch (_) {} }
+  if (r.textTask) { try { r.textTask.cancel(); } catch (_) {} r.textTask = null; }
+  tl.innerHTML = ""; r.body.querySelector("#rHl").innerHTML = "";
   c.width = vp.width; c.height = vp.height;
-  c.style.width = Math.round(vp.width / dpr) + "px"; c.style.height = Math.round(vp.height / dpr) + "px";
+  const w = Math.round(vp.width / dpr), h = Math.round(vp.height / dpr);
+  c.style.width = w + "px"; c.style.height = h + "px";
+  wrap.style.width = w + "px"; wrap.style.height = h + "px";
+  wrap.style.setProperty("--scale-factor", String(scale));
   r.task = page.render({canvasContext: c.getContext("2d"), viewport: vp});
   try { await r.task.promise; } catch (_) {}
-  if (R !== r) return;
+  if (R !== r || r.page !== num) return;
   r.body.scrollTop = 0;
   setPct(r.n > 1 && r.page === r.n ? 100 : (r.page - 1) / r.n * 100);
+  paintMarks();
+  // Scanned pages have no text, so there is nothing to select on them.
+  try {
+    r.textTask = window.pdfjsLib.renderTextLayer({textContentSource: page.streamTextContent(), container: tl, viewport: page.getViewport({scale}), textDivs: []});
+    await r.textTask.promise;
+  } catch (_) {}
 }
 
 function resolvePath(from, rel) {
@@ -1274,6 +1352,7 @@ async function openEpub(blob) {
   R.weights = texts.map(t => Math.max(1, t.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").length));
   R.total = R.weights.reduce((a, b) => a + b, 0);
   R.cum = []; let acc = 0; for (const w of R.weights) { R.cum.push(acc); acc += w; }
+  if (R.jump && R.jump.ch != null && R.jump.ch < spine.length) { await showChapter(R.jump.ch, 0, R.jump.id); return; }
   const target = resumeTarget();
   if (target != null) { const [i, f] = epubAt(target); await showChapter(i, f); return; }
   const pos = R.book.readPos || {};
@@ -1284,9 +1363,10 @@ function epubAt(p) {
   let i = R.cum.length - 1; while (i > 0 && R.cum[i] > target) i--;
   return [i, Math.min(1, (target - R.cum[i]) / R.weights[i])];
 }
-async function showChapter(i, frac) {
+async function showChapter(i, frac, markId) {
   if (!R || !R.chapters) return;
   const r = R, path = r.chapters[i];
+  hideHlBar();
   let doc = new DOMParser().parseFromString(r.texts[i], "application/xhtml+xml");
   if (doc.getElementsByTagName("parsererror").length || !doc.body) doc = new DOMParser().parseFromString(r.texts[i], "text/html");
   const body = doc.body;
@@ -1321,9 +1401,14 @@ async function showChapter(i, frac) {
     if (idx >= 0) { r.anchor = null; showChapter(idx, 0); }
   });
   r.ch = i;
+  paintMarks();
   requestAnimationFrame(() => {
     if (R !== r) return;
-    r.body.scrollTop = frac * (r.body.scrollHeight - r.body.clientHeight);
+    const mk = markId && art.querySelector(`mark[data-mark="${markId}"]`);
+    if (mk) {
+      r.body.scrollTop += mk.getBoundingClientRect().top - r.body.getBoundingClientRect().top - r.body.clientHeight / 3;
+      mk.classList.add("flash"); setTimeout(() => mk.classList.remove("flash"), 1800);
+    } else r.body.scrollTop = frac * (r.body.scrollHeight - r.body.clientHeight);
     onReaderScroll();
   });
 }
@@ -1374,9 +1459,12 @@ async function saveReader(commit) {
   const b = Object.assign({}, bookOf(S.myId, r.id) || r.book);
   if (r.type === "pdf" && !b.pages && r.n) b.pages = r.n;
   const pages = Number(b.pages) || 0;
-  b.progressPct = Math.round(r.pct * 10) / 10;
-  b.readPos = r.type === "pdf" ? {page: r.page, pct: b.progressPct} : {ch: r.ch, frac: Math.round(r.frac * 1000) / 1000, pct: b.progressPct};
-  if (pages && b.status !== "lido") b.currentPage = Math.round(pages * r.pct / 100);
+  // Opening the book at an earlier mark must not move the saved position back.
+  if (r.floor == null || r.pct >= r.floor - .05) {
+    b.progressPct = Math.round(r.pct * 10) / 10;
+    b.readPos = r.type === "pdf" ? {page: r.page, pct: b.progressPct} : {ch: r.ch, frac: Math.round(r.frac * 1000) / 1000, pct: b.progressPct};
+    if (pages && b.status !== "lido") b.currentPage = Math.round(pages * r.pct / 100);
+  }
   if (commit && r.active >= 30000) {
     const pg = Math.round(r.credit * 10) / 10;
     b.sessions = [...(b.sessions || []), {at: new Date(Date.now() - r.active).toISOString(), min: Math.round(r.active / 6000) / 10, pages: pg, src: r.type}].slice(-300);
@@ -1388,8 +1476,10 @@ async function saveReader(commit) {
 async function closeReader() {
   if (!R) return;
   const r = R;
+  await saveMarkNote();
   await saveReader(true);
   if (r.task) { try { r.task.cancel(); } catch (_) {} }
+  if (r.textTask) { try { r.textTask.cancel(); } catch (_) {} }
   r.urls.forEach(u => URL.revokeObjectURL(u));
   r.root.remove();
   R = null;
@@ -1413,6 +1503,174 @@ function readerSeek(v) {
   const [i, f] = epubAt(p);
   showChapter(i, f);
 }
+// ---------- marks
+const marksNow = () => (R && (bookOf(S.myId, R.id) || R.book).marks) || [];
+async function storeMarks(list) {
+  const r = R;
+  const b = Object.assign({}, bookOf(S.myId, r.id) || r.book, {marks: list});
+  try { await saveBook(b); } catch (_) { toast("Não consegui salvar a marcação"); }
+  if (R === r) r.book = bookOf(S.myId, r.id) || b;
+}
+function hideHlBar() {
+  if (!R) return;
+  R.sel = null;
+  const bar = R.root.querySelector("#hlBar"); if (bar) bar.hidden = true;
+}
+document.addEventListener("selectionchange", () => {
+  if (!R || R.markOpen) return;
+  const sel = document.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+  const range = sel.getRangeAt(0);
+  const host = R.body.querySelector(R.type === "pdf" ? "#rTextLayer" : "#rText");
+  if (!host || !host.contains(range.commonAncestorContainer) || !range.toString().trim()) return;
+  R.sel = range.cloneRange();
+  R.root.querySelector("#hlBar").hidden = false;
+});
+function mergeRects(list) {
+  list.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  const out = [];
+  for (const r of list) {
+    const p = out[out.length - 1];
+    if (p && Math.abs(p[1] - r[1]) < p[3] * .5 && Math.abs(p[3] - r[3]) < p[3] * .5 && r[0] <= p[0] + p[2] + .01) {
+      const x2 = Math.max(p[0] + p[2], r[0] + r[2]), y2 = Math.max(p[1] + p[3], r[1] + r[3]);
+      p[0] = Math.min(p[0], r[0]); p[1] = Math.min(p[1], r[1]); p[2] = x2 - p[0]; p[3] = y2 - p[1];
+    } else out.push(r.slice());
+  }
+  return out;
+}
+function rangeToMark(range) {
+  const text = range.toString().replace(/\s+/g, " ").trim().slice(0, 2000);
+  if (!text) return null;
+  if (R.type === "pdf") {
+    const page = R.body.querySelector("#rPage"); if (!page) return null;
+    const box = page.getBoundingClientRect();
+    const rects = mergeRects([...range.getClientRects()]
+      .map(q => [(q.left - box.left) / box.width, (q.top - box.top) / box.height, q.width / box.width, q.height / box.height])
+      .filter(q => q[2] > .002 && q[3] > .002 && q[3] < .1));
+    return rects.length ? {page: R.page, rects, text, pct: (R.page - 1) / R.n * 100} : null;
+  }
+  const art = R.body.querySelector("#rText"); if (!art) return null;
+  const pre = document.createRange(); pre.selectNodeContents(art);
+  pre.setEnd(range.startContainer, range.startOffset);
+  const start = pre.toString().length, end = start + range.toString().length;
+  const len = art.textContent.length || 1;
+  return {ch: R.ch, start, end, text, pct: (R.cum[R.ch] + start / len * R.weights[R.ch]) / R.total * 100};
+}
+async function addMark(color, withNote) {
+  if (!R || !R.sel) return;
+  const m = rangeToMark(R.sel);
+  hideHlBar();
+  const sel = document.getSelection(); if (sel) sel.removeAllRanges();
+  if (!m) { toast("Não consegui marcar esse trecho"); return; }
+  Object.assign(m, {id: uid(), color, note: "", at: now()});
+  await storeMarks([...marksNow(), m]);
+  paintMarks();
+  if (withNote) openMarkPanel(m.id, true);
+}
+function wrapMark(art, m) {
+  const walk = document.createTreeWalker(art, NodeFilter.SHOW_TEXT);
+  const parts = [];
+  let pos = 0, n;
+  while ((n = walk.nextNode())) {
+    const a = pos; pos += n.data.length;
+    if (pos <= m.start) continue;
+    if (a >= m.end) break;
+    parts.push([n, Math.max(0, m.start - a), Math.min(n.data.length, m.end - a)]);
+  }
+  for (let [node, from, to] of parts) {
+    if (!node.data.slice(from, to).trim()) continue;
+    if (from > 0) { node = node.splitText(from); to -= from; }
+    if (to < node.data.length) node.splitText(to);
+    const mk = document.createElement("mark");
+    mk.className = "hl" + (m.note ? " has-note" : "");
+    mk.dataset.mark = m.id;
+    mk.style.setProperty("--hl", HL[m.color][0]);
+    node.replaceWith(mk); mk.append(node);
+  }
+}
+function paintMarks() {
+  if (!R) return;
+  const marks = marksNow();
+  if (R.type === "pdf") {
+    const hl = R.body.querySelector("#rHl"); if (!hl) return;
+    hl.innerHTML = marks.filter(m => m.page === R.page).map(m => m.rects.map(([x, y, w, h]) =>
+      `<i style="--hl:${HL[m.color][0]};left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%"></i>`).join("")).join("");
+    return;
+  }
+  const art = R.body.querySelector("#rText"); if (!art) return;
+  art.querySelectorAll("mark.hl").forEach(el => el.replaceWith(...el.childNodes));
+  art.normalize();
+  for (const m of marks) if (m.ch === R.ch) wrapMark(art, m);
+}
+function onReaderClick(e) {
+  if (!R) return;
+  const sel = document.getSelection();
+  if (sel && !sel.isCollapsed) return;
+  if (R.type === "pdf") {
+    const page = R.body.querySelector("#rPage"); if (!page || !page.contains(e.target)) return;
+    const box = page.getBoundingClientRect(), x = (e.clientX - box.left) / box.width, y = (e.clientY - box.top) / box.height;
+    const m = marksNow().find(m => m.page === R.page && m.rects.some(([rx, ry, rw, rh]) => x >= rx && x <= rx + rw && y >= ry && y <= ry + rh));
+    if (m) openMarkPanel(m.id);
+    return;
+  }
+  const mk = e.target.closest("mark.hl");
+  if (mk) { e.preventDefault(); openMarkPanel(mk.dataset.mark); }
+}
+function openMarkPanel(id, focusNote) {
+  if (!R) return;
+  const m = marksNow().find(x => x.id === id); if (!m) return;
+  hideHlBar();
+  R.markOpen = id;
+  const p = R.root.querySelector("#hlPanel");
+  p.style.top = R.root.querySelector(".r-top").offsetHeight + "px";
+  p.style.setProperty("--hl", HL[m.color][0]);
+  p.innerHTML = `<blockquote>${esc(m.text)}</blockquote>
+    <div class="hl-row">${Object.entries(HL).map(([k, [c, n]]) => `<button class="hl-dot" type="button" data-r="hl-color" data-color="${k}" style="--hl:${c}" aria-pressed="${k === m.color}" aria-label="${n}" title="${n}"></button>`).join("")}<span class="note" style="margin-left:auto">${markWhere(m)}</span></div>
+    <label class="label" for="hlNote">Anotação</label>
+    <textarea id="hlNote" rows="3" maxlength="5000" placeholder="O que esse trecho te fez pensar?">${esc(m.note)}</textarea>
+    <div class="hl-row"><button class="btn primary sm" type="button" data-r="hl-done">Pronto</button><button class="btn ghost danger sm" type="button" data-r="hl-del" style="margin-left:auto">Apagar marcação</button></div>`;
+  p.hidden = false;
+  if (focusNote) p.querySelector("#hlNote").focus({preventScroll: true});
+}
+async function updateMark(id, patch) {
+  await storeMarks(marksNow().map(m => m.id === id ? Object.assign({}, m, patch) : m));
+  paintMarks();
+}
+async function saveMarkNote() {
+  if (!R || !R.markOpen) return;
+  const m = marksNow().find(x => x.id === R.markOpen), ta = R.root.querySelector("#hlNote");
+  if (m && ta && ta.value !== m.note) await updateMark(m.id, {note: ta.value.slice(0, 5000)});
+}
+async function closeMarkPanel() {
+  if (!R || !R.markOpen) return;
+  await saveMarkNote();
+  if (!R) return;
+  R.markOpen = null;
+  const p = R.root.querySelector("#hlPanel");
+  p.hidden = true; p.innerHTML = "";
+}
+async function markAction(a, t) {
+  if (!R) return;
+  if (a === "hl-new") return addMark(t.dataset.color, false);
+  if (a === "hl-note") return addMark("amarelo", true);
+  if (a === "hl-done") return closeMarkPanel();
+  const id = R.markOpen; if (!id) return;
+  if (a === "hl-color" && HL[t.dataset.color]) {
+    R.root.querySelectorAll('#hlPanel [data-r="hl-color"]').forEach(d => d.setAttribute("aria-pressed", String(d === t)));
+    R.root.querySelector("#hlPanel").style.setProperty("--hl", HL[t.dataset.color][0]);
+    return updateMark(id, {color: t.dataset.color});
+  }
+  if (a === "hl-del") {
+    const m = marksNow().find(x => x.id === id);
+    if (m && (m.note || R.root.querySelector("#hlNote").value.trim()) && t.dataset.armed !== "1") { t.dataset.armed = "1"; t.textContent = "Apagar também a anotação?"; return; }
+    R.markOpen = null;
+    const p = R.root.querySelector("#hlPanel"); p.hidden = true; p.innerHTML = "";
+    await storeMarks(marksNow().filter(x => x.id !== id));
+    paintMarks();
+    toast("Marcação apagada");
+  }
+}
+
 function togglePdfDark() {
   if (!R) return;
   pdfDark = !pdfDark;
@@ -1440,7 +1698,7 @@ setInterval(() => {
   const lt = document.getElementById("liveTimer");
   if (lt && S.run) lt.textContent = fmtClock(t - S.run.start);
 }, 1000);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && R) saveReader(true); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && R) { saveMarkNote(); saveReader(true); } });
 
 // ---------- events ----------
 function openNew(status) {
@@ -1458,6 +1716,7 @@ document.addEventListener("click", async e => {
     const a = t.dataset.r;
     if (a === "close") closeReader(); else if (a === "prev") readerStep(-1); else if (a === "next") readerStep(1);
     else if (a === "theme") togglePdfDark();
+    else if (a.startsWith("hl-")) markAction(a, t);
     else if (a === "smaller") readerZoom(-1); else if (a === "bigger") readerZoom(1);
     return;
   }
@@ -1497,6 +1756,7 @@ document.addEventListener("click", async e => {
   const b = S.open && bookOf(S.open.owner, S.open.id);
   if (act === "edit" && b) { S.editing = Object.assign({}, b); S.open = null; $("#layer").dataset.mode = ""; renderLayer(); return; }
   if (act === "read" && b) return openReader(b);
+  if (act === "goto-mark" && b) { const m = (b.marks || []).find(x => x.id === t.dataset.mark); if (m) return openReader(b, m); return; }
   if (act === "ask-reset") { $("#resetZone").innerHTML = `<div class="confirm"><span>Apagar as ${(b.sessions || []).length} sessões deste livro?</span><button class="btn sm danger" type="button" data-act="do-reset">Apagar</button><button class="btn sm" type="button" data-act="cancel-delete">Manter</button></div>`; return; }
   if (act === "do-reset" && b) { await saveBook(Object.assign({}, b, {sessions: []})); toast("Sessões apagadas"); return; }
   if (act === "rm-file" && b) { try { await IDB.del(b.id); } catch (_) {} S.files.delete(b.id); renderLayer(); toast("Arquivo removido deste aparelho"); return; }
@@ -1547,8 +1807,9 @@ document.addEventListener("change", async e => {
 document.addEventListener("keydown", e => {
   if (R) {
     R.act = Date.now();
-    if (e.key === "Escape") closeReader();
-    else if (e.key === "ArrowRight" && e.target.id !== "rRange") { readerStep(1); e.preventDefault(); }
+    if (e.key === "Escape") { if (R.markOpen) closeMarkPanel(); else if (R.sel) hideHlBar(); else closeReader(); return; }
+    if (e.target.closest && e.target.closest("textarea, input:not(#rRange)")) return;
+    if (e.key === "ArrowRight" && e.target.id !== "rRange") { readerStep(1); e.preventDefault(); }
     else if (e.key === "ArrowLeft" && e.target.id !== "rRange") { readerStep(-1); e.preventDefault(); }
     return;
   }
