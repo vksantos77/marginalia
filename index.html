@@ -237,6 +237,25 @@ textarea{resize:vertical;min-height:90px;font-family:var(--f-read);line-height:1
 .rstat b{display:block;font-family:var(--f-display);font-size:22px;font-weight:400;line-height:1.2;font-variant-numeric:tabular-nums}
 .rstat span{font-size:12px;color:var(--muted)}
 .timer{font-family:var(--f-display);font-size:30px;font-variant-numeric:tabular-nums}
+.log-form{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.log-form .f{display:flex;flex-direction:column;gap:4px}
+.log-form .dur{display:flex;gap:6px;align-items:center}
+.sess-list{margin-top:12px}
+.sess-list summary{cursor:pointer;font-size:13px;color:var(--muted);width:max-content}
+.sess-list ul{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column}
+.sess-list li{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.sess-list li span{min-width:0;overflow-wrap:anywhere}
+.now-item{position:relative;display:grid;min-width:0}
+.now-item .now-card{padding-right:62px}
+.now-play{position:absolute;right:12px;top:50%;transform:translateY(-50%);width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;cursor:pointer;padding:0}
+.now-play.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.run-bar{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:26;display:flex;align-items:center;gap:10px;max-width:min(420px,calc(100vw - 32px));background:var(--fg);color:var(--bg);border:0;border-radius:999px;padding:10px 16px;box-shadow:var(--shadow);cursor:pointer;font:inherit;text-align:left}
+.run-bar b{font-family:var(--f-display);font-weight:400;font-size:18px;font-variant-numeric:tabular-nums}
+.run-bar span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px;opacity:.85}
+.run-bar .dot{width:8px;height:8px;border-radius:50%;background:#E5726B;flex:none;animation:runPulse 1.6s ease-in-out infinite}
+.run-bar.paused .dot{animation:none;background:currentColor;opacity:.5}
+@keyframes runPulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.run-bar .dot{animation:none}}
 .results{grid-column:span 6;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .results button{overflow-wrap:anywhere;border:0;border-bottom:1px solid var(--line);background:var(--surface);text-align:left;padding:10px 12px}
 .results button:last-child{border-bottom:0}
@@ -317,6 +336,7 @@ mark.hl.flash{outline:2px solid var(--hl);outline-offset:2px}
   .post{grid-template-columns:52px minmax(0,1fr);gap:12px}
   .tbr-row{grid-template-columns:22px 44px minmax(0,1fr) auto;gap:10px}
   .r-top .btn.sm,.r-bottom .btn.sm{padding:5px 9px}
+  .run-bar{left:50%;right:auto;transform:translateX(-50%);bottom:calc(74px + env(safe-area-inset-bottom,0px))}
 }
 @media (max-width:480px){#rLeft{display:none}}
 @media (min-width:761px){.nav-mobile-only{display:none}}
@@ -338,6 +358,7 @@ mark.hl.flash{outline:2px solid var(--hl);outline-offset:2px}
 </header>
 <div class="subbar"><div class="wrap"><nav class="nav" id="nav" aria-label="Seções"></nav></div></div>
 <main class="wrap" id="view" aria-live="polite"></main>
+<div id="runBar"></div>
 <div id="layer"></div>
 
 <script>
@@ -420,11 +441,19 @@ function progressOf(b) {
   if (b.pages && b.currentPage) return Math.min(100, b.currentPage / b.pages * 100);
   return Number(b.progressPct) || 0;
 }
+// Pace only counts sessions that recorded pages, so time logged without a page does not drag it down.
+function paceOf(ss) {
+  const timed = ss.filter(x => Number(x.pages) > 0);
+  const min = timed.reduce((s, x) => s + (Number(x.min) || 0), 0), pg = timed.reduce((s, x) => s + Number(x.pages), 0);
+  return min >= 1 && pg > 0 ? pg / min : 0;
+}
+// A running timer may be paused: acc holds the time before the current stretch.
+const runMs = r => (Number(r.acc) || 0) + (r.paused ? 0 : Date.now() - r.start);
 function readingStats(b) {
   const ss = b.sessions || [];
   const min = ss.reduce((s, x) => s + (Number(x.min) || 0), 0);
   const pg = ss.reduce((s, x) => s + (Number(x.pages) || 0), 0);
-  const ppm = min >= 1 && pg > 0 ? pg / min : 0;
+  const ppm = paceOf(ss);
   const left = ppm && b.pages ? Math.max(0, b.pages - (Number(b.currentPage) || 0)) / ppm : null;
   return {sessions: ss.length, min, pg, ppm, pct: progressOf(b), left};
 }
@@ -468,7 +497,7 @@ function cleanBook(raw) {
     priority: ["alta", "media", "baixa"].includes(r.priority) ? r.priority : "",
     startedAt: dateOf(r.startedAt), finishedAt: dateOf(r.finishedAt), addedAt: dateOf(r.addedAt), updatedAt: dateOf(r.updatedAt),
     currentPage: intOf(r.currentPage, 0, pages || 100000), progressPct: numOf(r.progressPct, 0, 100),
-    sessions: (Array.isArray(r.sessions) ? r.sessions : []).filter(x => x && dateOf(x.at)).map(x => ({at: x.at, min: numOf(x.min, 0, 100000) || 0, pages: numOf(x.pages, 0, 100000) || 0, src: ["manual", "pdf", "epub"].includes(x.src) ? x.src : "manual"})).slice(-300),
+    sessions: (Array.isArray(r.sessions) ? r.sessions : []).filter(x => x && dateOf(x.at)).map(x => ({at: x.at, min: numOf(x.min, 0, 100000) || 0, pages: numOf(x.pages, 0, 100000) || 0, src: ["manual", "timer", "pdf", "epub"].includes(x.src) ? x.src : "manual"})).slice(-300),
   };
   if (typeof r.color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(r.color)) b.color = r.color;
   if (r.example === true) b.example = true;
@@ -703,7 +732,11 @@ function viewShelf() {
   ${hasExamples ? `<div class="banner">Alguns livros aqui são exemplos. <button class="btn sm" type="button" data-act="clear-examples">Remover exemplos</button></div>` : ""}
   ${reading.length && S.filter === "todos" && !S.q ? `<div class="label" style="margin-bottom:10px">Lendo agora</div><div class="now">${reading.map(b => {
     const pct = Math.round(progressOf(b));
-    return `<button class="now-card" type="button" data-open="${esc(S.myId)}|${esc(b.id)}">${coverHtml(b)}<div class="info"><div class="t">${esc(b.title)}</div><div class="note">${esc(b.author || "")}</div><div class="progress"><i style="width:${pct}%"></i></div><div class="note">${b.currentPage ? `pág. ${b.currentPage}${b.pages ? ` de ${b.pages}` : ""}` : "Toque para marcar a página"}</div></div></button>`;
+    const on = S.run && S.run.bookId === b.id;
+    return `<div class="now-item"><button class="now-card" type="button" data-open="${esc(S.myId)}|${esc(b.id)}">${coverHtml(b)}<div class="info"><div class="t">${esc(b.title)}</div><div class="note">${esc(b.author || "")}</div><div class="progress"><i style="width:${pct}%"></i></div><div class="note">${b.currentPage ? `pág. ${b.currentPage}${b.pages ? ` de ${b.pages}` : ""}` : "Toque para marcar a página"}</div></div></button>
+      <button class="now-play${on ? " on" : ""}" type="button" data-act="quick-run" data-book="${esc(b.id)}" aria-label="${on ? "Ver cronômetro" : "Iniciar cronômetro"}" title="${on ? "Ver cronômetro" : "Iniciar cronômetro"}">${on
+        ? `<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>`
+        : `<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>`}</button></div>`;
   }).join("")}</div>` : ""}
   <div class="section-head">
     <div><h1>Estante</h1><p>${all.filter(b => b.status === "lido").length} lidos · ${all.filter(b => b.status === "quero").length} na fila</p></div>
@@ -790,7 +823,7 @@ function viewStats() {
   const yS = all.flatMap(b => b.sessions || []).filter(s => yearOf(s.at) === thisYear);
   const yMin = yS.reduce((s, x) => s + (Number(x.min) || 0), 0);
   const yPg = yS.reduce((s, x) => s + (Number(x.pages) || 0), 0);
-  const yPpm = yMin >= 1 && yPg ? yPg / yMin : 0;
+  const yPpm = paceOf(yS);
   const days = new Set(yS.map(s => new Date(s.at).toLocaleDateString("sv")));
   let streak = 0; const day = new Date();
   if (!days.has(day.toLocaleDateString("sv"))) day.setDate(day.getDate() - 1);
@@ -815,7 +848,7 @@ function viewStats() {
     </div>
     <div class="panel"><h3>Gêneros mais lidos</h3>${topG.length ? `<div class="bars">${topG.map(([g, n]) => `<div class="row"><span>${esc(g)}</span><span class="track"><i style="width:${n / gMax * 100}%"></i></span><span>${n}</span></div>`).join("")}</div>` : `<p class="note">Adicione gêneros aos seus livros para ver aqui.</p>`}</div>
     <div class="panel"><h3>Autores mais lidos</h3>${topA.length ? `<div class="bars">${topA.map(([g, n]) => `<div class="row"><span>${esc(g)}</span><span class="track"><i style="width:${n / aMax * 100}%"></i></span><span>${n}</span></div>`).join("")}</div>` : `<p class="note">Nada por aqui ainda.</p>`}</div>
-    <div class="panel"><h3>Tempo de leitura</h3><div class="big-num">${yMin ? fmtDur(yMin) : "–"}<small>${yS.length} sess${yS.length === 1 ? "ão" : "ões"}</small></div><p class="note">${yPpm ? `Ritmo médio de ${ppmText(yPpm)} páginas por minuto` : "Use o leitor ou o cronômetro de sessão para medir seu ritmo"}${streak ? ` · ${streak} dia${streak > 1 ? "s" : ""} seguido${streak > 1 ? "s" : ""} lendo` : ""}</p></div>
+    <div class="panel"><h3>Tempo de leitura</h3><div class="big-num">${yMin ? fmtDur(yMin) : "–"}<small>${yS.length} sess${yS.length === 1 ? "ão" : "ões"}</small></div><p class="note">${yPpm ? `Ritmo médio de ${ppmText(yPpm)} páginas por minuto` : "Use o cronômetro, o leitor ou registre uma leitura na página do livro"}${streak ? ` · ${streak} dia${streak > 1 ? "s" : ""} seguido${streak > 1 ? "s" : ""} lendo` : ""}</p></div>
     <div class="panel"><h3>Seus dados</h3><p class="note">Guarde uma cópia da estante em JSON ou traga de volta uma cópia salva.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn sm" type="button" data-act="export">Baixar cópia</button><label class="btn sm" for="importIn">Importar cópia</label><input id="importIn" type="file" accept="application/json,.json" hidden></div></div>
   </div>`;
@@ -839,6 +872,7 @@ function syncLock() {
   }
   document.querySelectorAll(".top,.subbar,#view").forEach(el => { el.inert = on; });
   $("#layer").inert = !!R;
+  renderRunBar();
   if (on && lockY == null) {
     lockY = window.scrollY;
     Object.assign(document.body.style, {position: "fixed", top: `-${lockY}px`, left: "0", right: "0", width: "100%"});
@@ -861,10 +895,12 @@ function paintLayer() {
     const keep = {};
     layer.querySelectorAll("input[id], textarea[id]").forEach(el => { if (el.type !== "file") keep[el.id] = el.value; });
     const scroll = $(".sheet") ? $(".sheet").scrollTop : 0;
+    const opened = [...layer.querySelectorAll("details[id][open]")].map(d => d.id);
     layer.dataset.mode = "detail"; layer.dataset.key = key;
     layer.innerHTML = sheet(S.open.owner === S.myId ? "" : `<span class="note">Estante de ${esc(nameOf(S.open.owner))}</span>`, detailHtml(b, S.open.owner));
     if (same) {
       for (const [id, v] of Object.entries(keep)) { const el = document.getElementById(id); if (el) el.value = v; }
+      for (const id of opened) { const d = document.getElementById(id); if (d) d.open = true; }
       $(".sheet").scrollTop = scroll;
     }
     return;
@@ -930,14 +966,21 @@ function progressBlock(b) {
   let controls = "";
   if (lendo && run) {
     controls = `<div style="margin-top:14px;display:flex;flex-direction:column;gap:10px">
-      <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span class="timer" id="liveTimer">${fmtClock(Date.now() - run.start)}</span><span class="note">sessão em andamento, começou na pág. ${run.startPage}</span></div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="note" for="endPg">Parei na página</label><input id="endPg" type="number" min="0" ${maxAttr} value="${run.startPage || ""}" style="width:96px"><button class="btn sm primary" type="button" data-act="sess-stop">Encerrar sessão</button><button class="btn sm ghost" type="button" data-act="sess-cancel">Descartar</button></div>
+      <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span class="timer" id="liveTimer">${fmtClock(runMs(run))}</span><span class="note">${run.paused ? "pausado" : "lendo"} · começou na pág. ${run.startPage}</span>
+        <button class="btn sm" type="button" data-act="sess-pause">${run.paused ? "Continuar" : "Pausar"}</button></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="note" for="endPg">Parei na página</label><input id="endPg" type="number" min="0" ${maxAttr} value="${run.startPage || ""}" style="width:96px">
+        <label class="note" for="endMin">Tempo</label><input id="endMin" type="number" min="1" max="1440" placeholder="o do cronômetro" style="width:140px"><span class="note">min</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm primary" type="button" data-act="sess-stop">Encerrar sessão</button><button class="btn sm ghost" type="button" data-act="sess-cancel">Descartar</button></div>
     </div>`;
   } else if (lendo) {
     controls = `<div style="display:flex;gap:8px;align-items:center;margin-top:14px;flex-wrap:wrap">
-      <button class="btn sm" type="button" data-act="sess-start">Iniciar cronômetro de leitura</button>
-      <label class="note" for="pgIn">ou só marcar a página</label><input id="pgIn" type="number" min="0" ${maxAttr} value="${b.currentPage || ""}" style="width:90px"><button class="btn sm" type="button" data-act="save-page">Salvar</button>
+      <button class="btn sm" type="button" data-act="sess-start">Iniciar cronômetro</button>
+      <button class="btn sm" type="button" data-act="log-open" aria-expanded="false">Registrar leitura feita</button>
       <button class="btn sm primary" type="button" data-act="finish">Terminei</button>
+    </div>
+    <div id="logZone"></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
+      <label class="note" for="pgIn">Só marcar a página</label><input id="pgIn" type="number" min="0" ${maxAttr} value="${b.currentPage || ""}" style="width:90px"><button class="btn sm" type="button" data-act="save-page">Salvar</button>
     </div>`;
   }
   return `<div class="my-take"><div class="label">Progresso e ritmo</div>
@@ -950,8 +993,33 @@ function progressBlock(b) {
     </div>
     ${!b.pages ? `<p class="note">Informe o número de páginas (em Editar) para calcular ritmo e tempo restante.</p>` : ""}
     ${controls}
+    ${st.sessions ? sessionList(b) : ""}
     ${st.sessions ? `<div id="resetZone" style="margin-top:10px"><button class="btn ghost sm" type="button" data-act="ask-reset">Zerar sessões e ritmo</button></div>` : ""}
   </div>`;
+}
+
+const SRC_LABEL = {manual: "anotada", timer: "cronômetro", pdf: "leitor", epub: "leitor"};
+function sessionList(b) {
+  const rows = (b.sessions || []).map((x, i) => [x, i]).sort((a, c) => String(c[0].at).localeCompare(String(a[0].at))).slice(0, 30);
+  return `<details class="sess-list" id="sessList"><summary>Ver sessões (${(b.sessions || []).length})</summary><ul>${rows.map(([x, i]) =>
+    `<li><span>${fmtDate(new Date(x.at).toLocaleDateString("sv"))} · ${fmtDur(x.min)}${x.pages ? ` · ${String(x.pages).replace(".", ",")} pág.` : ""} · <span class="note">${SRC_LABEL[x.src] || "anotada"}</span></span>
+      <button class="btn ghost sm danger" type="button" data-act="sess-del" data-i="${i}" data-at="${esc(x.at)}">Apagar</button></li>`).join("")}</ul></details>`;
+}
+function logFormHtml(b) {
+  const max = b.pages ? `max="${b.pages}"` : "";
+  return `<div class="log-form">
+    <div class="f"><label class="note" for="logDate">Quando</label><input id="logDate" type="date" value="${new Date().toLocaleDateString("sv")}" max="${new Date().toLocaleDateString("sv")}" style="width:auto"></div>
+    <div class="f"><span class="note" id="logDurL">Quanto tempo</span><div class="dur" role="group" aria-labelledby="logDurL"><input id="logH" type="number" min="0" max="23" placeholder="0" aria-label="Horas" style="width:64px"><span class="note">h</span><input id="logM" type="number" min="0" max="59" placeholder="30" aria-label="Minutos" style="width:70px"><span class="note">min</span></div></div>
+    <div class="f"><label class="note" for="logPg">Parei na página (opcional)</label><input id="logPg" type="number" min="0" ${max} placeholder="${b.currentPage || ""}" style="width:120px"></div>
+    <div style="display:flex;gap:8px"><button class="btn sm primary" type="button" data-act="log-save">Salvar</button><button class="btn sm ghost" type="button" data-act="log-close">Cancelar</button></div>
+  </div>`;
+}
+function renderRunBar() {
+  const host = document.getElementById("runBar"); if (!host) return;
+  const run = S.run, b = run && bookOf(S.myId, run.bookId);
+  const hide = !b || S.open || S.editing || S.settings || R;
+  if (hide) { if (host.innerHTML) host.innerHTML = ""; return; }
+  host.innerHTML = `<button class="run-bar${run.paused ? " paused" : ""}" type="button" data-act="run-open" aria-label="Cronômetro de ${esc(b.title)}, abrir"><i class="dot"></i><b id="runClock">${fmtClock(runMs(run))}</b><span>${run.paused ? "Pausado · " : ""}${esc(b.title)}</span></button>`;
 }
 
 function readHereBlock(b) {
@@ -1695,8 +1763,10 @@ setInterval(() => {
     updateReaderStats();
     if (R.dirty && t - R.savedAt > 30000) saveReader(false);
   }
-  const lt = document.getElementById("liveTimer");
-  if (lt && S.run) lt.textContent = fmtClock(t - S.run.start);
+  if (S.run) {
+    const txt = fmtClock(runMs(S.run));
+    for (const id of ["liveTimer", "runClock"]) { const el = document.getElementById(id); if (el) el.textContent = txt; }
+  }
 }, 1000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && R) { saveMarkNote(); saveReader(true); } });
 
@@ -1751,6 +1821,13 @@ document.addEventListener("click", async e => {
   if (act === "settings") { S.settings = true; S.open = null; S.editing = null; $("#layer").dataset.mode = ""; renderLayer(); return; }
   if (act === "lookup") return lookup(t);
   if (act === "sess-cancel") { S.run = null; saveRun(); renderLayer(); return; }
+  if (act === "run-open" && S.run) { S.open = {owner: S.myId, id: S.run.bookId}; renderLayer(); return; }
+  if (act === "quick-run") {
+    const id = t.dataset.book, qb = bookOf(S.myId, id); if (!qb) return;
+    if (S.run && S.run.bookId !== id) { const other = bookOf(S.myId, S.run.bookId); if (other) { toast(`Já tem um cronômetro rodando em “${other.title.slice(0, 40)}”`); S.open = {owner: S.myId, id: other.id}; renderLayer(); return; } }
+    if (!S.run) { S.run = {bookId: id, start: Date.now(), began: Date.now(), acc: 0, startPage: Number(qb.currentPage) || 0}; saveRun(); toast("Cronômetro iniciado. Boa leitura!"); render(); return; }
+    S.open = {owner: S.myId, id}; renderLayer(); return;
+  }
   if (act === "comment") return addComment();
   if (act === "like") return toggleLike();
   const b = S.open && bookOf(S.open.owner, S.open.id);
@@ -1760,18 +1837,56 @@ document.addEventListener("click", async e => {
   if (act === "ask-reset") { $("#resetZone").innerHTML = `<div class="confirm"><span>Apagar as ${(b.sessions || []).length} sessões deste livro?</span><button class="btn sm danger" type="button" data-act="do-reset">Apagar</button><button class="btn sm" type="button" data-act="cancel-delete">Manter</button></div>`; return; }
   if (act === "do-reset" && b) { await saveBook(Object.assign({}, b, {sessions: []})); toast("Sessões apagadas"); return; }
   if (act === "rm-file" && b) { try { await IDB.del(b.id); } catch (_) {} S.files.delete(b.id); renderLayer(); toast("Arquivo removido deste aparelho"); return; }
-  if (act === "sess-start" && b) { S.run = {bookId: b.id, start: Date.now(), startPage: Number(b.currentPage) || 0}; saveRun(); renderLayer(); return; }
+  if (act === "sess-start" && b) { S.run = {bookId: b.id, start: Date.now(), began: Date.now(), acc: 0, startPage: Number(b.currentPage) || 0}; saveRun(); renderLayer(); return; }
+  if (act === "sess-pause" && S.run) {
+    const run = S.run;
+    if (run.paused) { run.start = Date.now(); run.paused = false; }
+    else { run.acc = runMs(run); run.paused = true; }
+    saveRun(); renderLayer(); return;
+  }
   if (act === "sess-stop" && b && S.run) {
     const run = S.run, typed = Number($("#endPg").value) || run.startPage, end = Math.round(b.pages ? Math.min(typed, b.pages) : typed);
-    const min = (Date.now() - run.start) / 60000;
+    const fixed = Number($("#endMin").value);
+    const min = fixed > 0 ? Math.min(1440, fixed) : runMs(run) / 60000;
     S.run = null; saveRun();
     if (min < 0.5) { renderLayer(); toast("Sessão curta demais, não registrei"); return; }
     const pages = Math.max(0, end - run.startPage);
     const nb = Object.assign({}, b, {currentPage: end});
     if (b.pages) nb.progressPct = Math.round(Math.min(100, end / b.pages * 100) * 10) / 10;
-    nb.sessions = [...(b.sessions || []), {at: new Date(run.start).toISOString(), min: Math.round(min * 10) / 10, pages, src: "manual"}].slice(-300);
+    nb.sessions = [...(b.sessions || []), {at: new Date(run.began || run.start).toISOString(), min: Math.round(min * 10) / 10, pages, src: "timer"}].slice(-300);
     await saveBook(nb);
-    toast(`Sessão salva: ${pages} páginas em ${fmtDur(min)}`);
+    toast(`Sessão salva: ${fmtDur(min)}${pages ? `, ${pages} páginas` : ""}`);
+    return;
+  }
+  if (act === "log-open" && b) { const z = $("#logZone"); const open = !z.innerHTML; z.innerHTML = open ? logFormHtml(b) : ""; t.setAttribute("aria-expanded", String(open)); if (open) $("#logM").focus(); return; }
+  if (act === "log-close") { $("#logZone").innerHTML = ""; const o = $('[data-act="log-open"]'); if (o) o.setAttribute("aria-expanded", "false"); return; }
+  if (act === "log-save" && b) {
+    const min = (Number($("#logH").value) || 0) * 60 + (Number($("#logM").value) || 0);
+    if (!(min >= 1 && min <= 1440)) { toast("Informe quanto tempo você leu"); $("#logM").focus(); return; }
+    const day = $("#logDate").value || new Date().toLocaleDateString("sv");
+    const [y, m, d] = day.split("-").map(Number);
+    const isToday = day === new Date().toLocaleDateString("sv");
+    const at = isToday ? new Date(Date.now() - min * 60000) : new Date(y, m - 1, d, 12, 0);
+    const typed = $("#logPg").value, cur = Number(b.currentPage) || 0;
+    const nb = Object.assign({}, b);
+    let pages = 0;
+    if (typed !== "") {
+      const end = Math.round(b.pages ? Math.min(Number(typed), b.pages) : Number(typed)) || 0;
+      pages = Math.max(0, end - cur);
+      nb.currentPage = end;
+      if (b.pages) nb.progressPct = Math.round(Math.min(100, end / b.pages * 100) * 10) / 10;
+    }
+    nb.sessions = [...(b.sessions || []), {at: at.toISOString(), min, pages, src: "manual"}].slice(-300);
+    await saveBook(nb);
+    toast(`Leitura registrada: ${fmtDur(min)}${pages ? `, ${pages} páginas` : ""}`);
+    return;
+  }
+  if (act === "sess-del" && b) {
+    const i = Number(t.dataset.i), x = (b.sessions || [])[i];
+    if (!x || x.at !== t.dataset.at) { renderLayer(); return; }
+    if (t.dataset.armed !== "1") { t.dataset.armed = "1"; t.textContent = "Confirmar"; return; }
+    await saveBook(Object.assign({}, b, {sessions: b.sessions.filter((_, j) => j !== i)}));
+    toast("Sessão apagada");
     return;
   }
   if (act === "save-page" && b) { const p = Number($("#pgIn").value) || 0; await saveBook(Object.assign({}, b, {currentPage: p, progressPct: b.pages ? Math.max(0, Math.min(100, p / b.pages * 100)) : b.progressPct})); toast("Página salva"); return; }
